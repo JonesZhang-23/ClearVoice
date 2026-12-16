@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.log
+.idea/
+*.ppt
+*.pptx
+*.m4a
+*.zip
+data/
+runs/personal.*
+runs/adaptation.json
+tools/fixture/
+slides/

@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>ClearVoice · 语音实验室</title>
+<link rel="stylesheet" href="style.css"><body>
+<div id="app" v-cloak>
+<header><strong><i>╎▥╎</i> ClearVoice</strong><nav><button v-for="(name,i) in tabs" :class="{on:page===i}" @click="go(i)">{{name}}</button></nav><small>● &nbsp; 本地运行</small></header>
+<main>
+<section v-show="!page">
+<div class="row"><div><small>01　/　AUDIO STUDIO</small><h1>语音降噪</h1></div>
+<div class="actions"><button @click="demo(false)">合成噪声</button><button @click="demo(true)">键盘声</button><button @click="$refs.file.click()">导入 WAV</button><input type="file" ref="file" hidden accept=".wav,audio/wav" @change="openFile">
+<button :class="{live:recording}" @click="record">{{recording?'停止录音':'●  录音'}}</button></div></div>
+<div class="panel">
+<div class="row"><b>{{filename}}</b><span>{{duration.toFixed(2)}} s　 /　 8 kHz　 /　 单声道</span></div>
+<div v-for="(label,i) in ['原始录音','降噪结果']" class="track" :class="{selected:active===i}" @click="select(i)">
+<div class="row"><b>{{i?'B':'A'}}　{{label}}</b><span>{{i?resultName:'INPUT'}}</span></div>
+<div class="scope" @click.stop="seek($event,i)"><canvas :id="'wave'+i" width="1600" height="130"></canvas><canvas :id="'spec'+i" width="800" height="129"></canvas><div class="cursor" :style="{left:(100*position/(duration||1))+'%'}"></div></div>
+</div>
+<div class="row transport"><div class="actions"><button class="primary" @click="toggle">{{playing?'Ⅱ 暂停':'▶ 播放'}}</button><button @click="select(1-active)">切换 A / B</button><span>{{position.toFixed(2)}} / {{duration.toFixed(2)}} s</span></div><span>频谱　0 – 4 kHz　　暗 → 亮　−65 至 0 dB</span></div>
+</div>
+<div class="row controls"><select v-model="method"><option v-for="(m,k) in options" :value="k">{{m}}</option></select><button class="primary" :disabled="busy" @click="run">{{busy?'处理中…':'开始降噪'}}</button><span v-if="rtf">RTF　{{rtf}}</span><a v-if="output" :href="output" download="clearvoice.wav">导出 WAV ↓</a></div>
+</section>
+<section v-show="page===1"><small>02　/　LOCAL ADAPTATION</small><h1>让模型适应你的房间</h1>
+<p>先在工作台录音或导入文件，然后在这里保存。每段至少 12 秒，建议录制 30 秒。仅在本机保存。</p>
+<div class="panel"><span>当前录音</span><h2>{{filename}}　{{duration.toFixed(1)}} s</h2>
+<div v-for="(name,key) in {noise:'环境噪声',speech:'安静朗读（可选）'}" class="row line"><div><b>{{name}}　{{report.files?.includes(key)?'✓ 已保存':''}}</b><p>{{key==='noise'?'只录风扇或键盘声，不要说话。':'用自己的声音连续朗读短句，避免长时间停顿。'}}</p></div><button @click="save(key)">保存为{{key==='noise'?'噪声':'朗读'}}</button></div>
+<p>系统按时间拆分每条录音，前 60% 用于训练，中间 20% 选模型，末尾 20% 独立评估。分界处留出间隔。</p>
+<button class="primary" @click="fit" :disabled="report.job?.busy">{{report.job?.busy?'训练中　'+(report.job.epoch?.epoch||0)+' / 5':'开始个人微调'}}</button>
+<p v-if="report.job?.epoch">最近一轮损失 {{report.job.epoch.loss.toFixed(4)}}　验证 SI-SDR {{report.job.epoch.val.toFixed(2)}} dB</p>
+<p v-if="report.job?.error">{{report.job.error}}</p>
+<h2 v-if="report.adaptation">上次测试　{{report.adaptation.before.toFixed(2)}} dB　→　{{report.adaptation.after.toFixed(2)}} dB</h2>
+<p>比较相同的 128 条 0 dB 混音。完成后可在工作台选择个人模型。新录音会替换当前用途的录音，旧文件留在本地。</p><a v-if="report.ppt_template && report.adaptation && !report.job?.busy" href="/personal.pptx" download>下载带上次实测结果的 PPT（不含个人音频）↓</a></div></section>
+<section v-show="page===2"><small>03　/　BENCHMARK</small><h1>降噪实验</h1>
+<div class="panel"><div class="row"><b>独立测试　/　500 条语音</b><select v-model="snr"><option v-for="n in [-5,0,5,10]" :value="n">输入信噪比 {{n}} dB</option></select></div>
+<table><thead><tr><th>处理方式</th><th>SI-SDR (dB)</th><th>STOI</th><th>参数量</th></tr></thead><tbody><tr v-for="(a,k) in report.results?.scores[snr]"><td>{{names[k]}}</td><td>{{a[0].toFixed(2)}}</td><td>{{a[1].toFixed(3)}}</td><td>{{report.results.perf[k]?.params.toLocaleString()||'—'}}</td></tr></tbody></table>
+<p>FSDD 英语数字与合成噪声。SI-SDR 衡量波形保真度，STOI 估计语音可懂度，两者越高越好。</p></div>
+<div class="panel"><div class="row"><b>训练记录</b><select v-model="metric" @change="plot"><option value="val">验证 SI-SDR (dB)</option><option value="loss">训练损失</option></select></div><div id="chart"></div></div><div class="panel"><b>实录噪声混音　/　SI-SDR (dB)</b><table><tr><th>环境声</th><th>基础 CRN</th><th>仅多尺度</th><th>多尺度与门控</th></tr><tr v-for="(v,k) in report.external"><td>{{({synthetic:"合成参照",keys:"键盘",rain:"降雨",vacuum:"吸尘器",clock:"时钟"})[k]}}</td><td>{{v.base.toFixed(2)}}</td><td>{{v.scales.toFixed(2)}}</td><td>{{v.multi.toFixed(2)}}</td></tr></table><p>每类仅使用一段 ESC-50 公开实录，按 0 dB 与 500 条测试语音混合。键盘声可优先试听基础模型。</p></div></section>
+<div class="notice" role="status" v-if="msg" @click="msg=''">{{msg}}</div>
+<footer>ClearVoice　 /　 录音与计算仅在这台电脑上进行</footer></main>
+</div><script src="vue.js"></script><script src="echarts.js"></script><script src="app.js"></script></body></html>
+
+
+
